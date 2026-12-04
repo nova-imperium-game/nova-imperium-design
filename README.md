@@ -8,6 +8,8 @@ Dieses Repo ist der Ort für **Anforderungen und Designstudien** zu [Nova Imperi
 2. **Designstudien sind klickbare Claude-Artifact-Seiten.** Der Link zur Studie steht im zugehörigen Issue (Label `designstudie`). Feedback und Varianten werden im Issue besprochen.
 3. **Entscheidungen wandern ins OKF.** Sobald eine Studie angenommen ist, setzen wir das Label `entschieden`, übernehmen das Ergebnis ins OKF des Hauptrepos (`okf/`, Einstieg `okf/index.md`, offene Punkte `okf/open-points.md`) und schließen das Issue mit Verweis darauf.
 
+Es gibt kein Project-Board. Den Stand zeigen allein die Issues und ihre Labels: offene Issues mit `anforderung` oder `designstudie` sind in Arbeit, Issues mit `entschieden` sind abgeschlossen.
+
 ## Labels
 
 | Label | Bedeutung |
