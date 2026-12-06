@@ -124,6 +124,11 @@ Jede Zeile: Befund → Empfehlung [V], mit der Peter weitergearbeitet wird, bis 
 | L-18 | **Tod des Kommandanten** vs. Dauerhaftigkeit des Fortschritts. | Erbe übernimmt Besitz, Eigenschaften teilweise; Truchsess sperrt Gesetze; Laufbahn-Erfahrung bleibt am Konto. |
 | L-19 | **Tutorial vs. Klassik**: Neue brauchen Führung, Klassik-Spieler nicht. | Tutorial-Hinweise aus S-01 gelten je Interface-Modus; im Klassik-Modus aus. |
 | L-20 | **Mobile**: Telefon-Navigation V2 ist da, V3 (Karte, 3D) offen. | Je Stufe zwei Bedienvarianten (Telefon/Desktop), 3D mit Leistungsstufen. |
+| L-21 | **Zwei Knopfformen ohne Regel** (Schnittecke für Aktionen, eckig für Auswahl), Befund Designstudie. | Geschriebene Regel in der Designsprache: Schnittecke = löst Aktion aus, eckig = wählt aus; gilt für alle Fenster. |
+| L-22 | **Wissensalterung nur über Farbe** (Befund Designstudie; siehe L-12). | Zweiter Kanal (Linienart, Muster, Beschriftung) wie in Q-13. |
+| L-23 | **Rundenwechsel Klassisch/Modern ungeklärt**: welche Systeme zu Klassisch gehören, was mit laufenden modernen Inhalten (Missionen, Intrigen, Schlachten) beim Rundenwechsel passiert. | Moderne Inhalte enden mit der Runde und werden im Rundenarchiv abgeschlossen; Klassisch = Kern plus klassische Features (O36); Liste je Feature im Wirkungsvertrag. |
+| L-24 | **Keine Regel, ab welcher Zoomstufe welche Ebene Details zeigen darf** (bisher je Zeichner einzeln gelöst). | Eine Detailstufen-Tabelle (Zoom → Ebenen, Klickbarkeit), von allen Zeichnern gelesen; ergänzt Q-05. Studie: weit draußen sind die ersten drei Galaxien wie alle ein Zeichen, Details blenden aus und sind nicht klickbar. |
+| L-25 | **Kartenfarben (Canvas) fest verdrahtet**, nicht an Design-Tokens gebunden. | Canvas liest dieselben Tokens wie das CSS; eine Quelle für Farben (Q-04). |
 
 ## 8. Akzeptanz auf hoher Ebene
 
