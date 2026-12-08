@@ -23,6 +23,17 @@
   const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  // A synthetic pointer has no active pointer for setPointerCapture; the study
+  // would stop in its pointerdown handler. Only the bridge relaxes this.
+  const capture = cv.setPointerCapture.bind(cv);
+  cv.setPointerCapture = (id) => {
+    try {
+      capture(id);
+    } catch (e) {
+      /* synthetic pointer */
+    }
+  };
+
   /* ---------- the map: screen <-> world ---------- */
   const toWorld = (sx, sy) => ({
     x: (sx - W / 2) / cam.k + cam.x,
@@ -214,6 +225,16 @@
         new WheelEvent("wheel", { deltaY: dy, clientX: cx, clientY: cy, bubbles: true, cancelable: true }),
       );
       await frame();
+      // Orbits move while the zoom changes: a hand pans the thing back into the middle.
+      const now = byId(id).screen;
+      if (Math.abs(now.x - r.width / 2) > r.width * 0.3 || Math.abs(now.y - r.height / 2) > r.height * 0.3)
+        await drag({ x: r.width / 2, y: r.height / 2 }, { x: r.width - now.x, y: r.height - now.y });
+    }
+    // final centring, a few rounds: panning is exact, the orbit moves only with the zoom
+    for (let i = 0; i < 3; i++) {
+      const now = byId(id).screen;
+      if (Math.hypot(now.x - r.width / 2, now.y - r.height / 2) < 6) break;
+      await drag({ x: r.width / 2, y: r.height / 2 }, { x: r.width - now.x, y: r.height - now.y });
     }
     await frame();
     await frame();
@@ -361,7 +382,29 @@
     };
   }
 
+  /** What is in the picture: state, the things whose centre is on screen (by kind, nearest the middle first), the open windows' buttons. */
+  function view() {
+    const r = canvasRect();
+    const on = entities()
+      .filter((e) => e.screen.x >= 0 && e.screen.y >= 0 && e.screen.x <= r.width && e.screen.y <= r.height)
+      .map((e) => ({ ...e, fromCentre: Math.round(Math.hypot(e.screen.x - r.width / 2, e.screen.y - r.height / 2)) }))
+      .sort((p, q) => p.fromCentre - q.fromCentre);
+    const kinds = {};
+    on.forEach((e) => {
+      (kinds[e.kind] = kinds[e.kind] || []).push(e);
+    });
+    const brief = (e) => ({ id: e.id, name: e.name, screen: e.screen, fromCentre: e.fromCentre });
+    return {
+      state: state(),
+      level: cam.k < 0.5 ? 'Universum/Galaxie' : cam.k < 8 ? 'Galaxie/Systeme' : cam.k < 150 ? 'System/Welten' : 'Nahaufnahme',
+      onScreen: Object.fromEntries(Object.entries(kinds).map(([k, v]) => [k, v.slice(0, 12).map(brief)])),
+      counts: Object.fromEntries(Object.entries(kinds).map(([k, v]) => [k, v.length])),
+      buttons: uiPlain().map((u) => u.id + ' = ' + u.label).slice(0, 60),
+    };
+  }
+
   const OPS = {
+    view: () => view(),
     entities: (a) => entities(a).map((e) => e),
     ui: () => uiPlain(),
     state: () => state(),
