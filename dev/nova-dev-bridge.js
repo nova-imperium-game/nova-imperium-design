@@ -170,6 +170,65 @@
 
   const byId = (id) => entities().find((e) => e.id === id);
 
+  /**
+   * Where one thing is on the screen now, without building the whole list
+   * (the zoom asks this several times per wheel notch).
+   */
+  function locate(id) {
+    const i = id.indexOf(':');
+    const kind = id.slice(0, i);
+    const rest = id.slice(i + 1);
+    let p = null;
+    if (kind === 'galaxy') {
+      const g = GAL.find((x) => String(x.id) === rest);
+      if (g) p = { x: SX(g.x), y: SY(g.y) };
+    } else if (kind === 'system') {
+      const w = SYSP[rest];
+      if (w) p = { x: SX(w.x), y: SY(w.y) };
+    } else if (kind === 'planet') {
+      const pl = PL.find((x) => x.id === rest);
+      if (pl) p = plScreen(pl);
+    } else if (kind === 'fleet') {
+      const f = flightList().find((x) => String(x.id) === rest);
+      if (f) p = fleetScreen(f);
+    }
+    if (!p) {
+      const e = byId(id);
+      if (!e) throw new Error('unknown entity ' + id);
+      p = e.screen;
+    }
+    return { x: p.x, y: p.y };
+  }
+
+  /**
+   * The part of the map that no fixed panel covers (list of worlds on the left,
+   * map bar on top, situation bar below), in canvas coordinates. The zoom aims
+   * at its middle, so that the thing is in view in a narrow window too.
+   */
+  function freeRect() {
+    const r = canvasRect();
+    let left = 0;
+    let top = 0;
+    let right = r.width;
+    let bottom = r.height;
+    const box = (sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const st = getComputedStyle(el);
+      const b = el.getBoundingClientRect();
+      if (st.display === 'none' || st.visibility === 'hidden' || b.width < 20 || b.height < 20) return null;
+      return b;
+    };
+    const strip = box('#strip');
+    if (strip && strip.height > r.height * 0.3 && strip.right - r.left < r.width * 0.5) left = Math.max(left, strip.right - r.left);
+    const bar = box('#tl');
+    if (bar && bar.bottom - r.top < r.height * 0.3) top = Math.max(top, bar.bottom - r.top);
+    const lage = box('#lage');
+    if (lage && lage.top - r.top > r.height * 0.6) bottom = Math.min(bottom, lage.top - r.top);
+    if (right - left < 200 || bottom - top < 200) return { left: 0, top: 0, right: r.width, bottom: r.height, cx: r.width / 2, cy: r.height / 2, w: r.width, h: r.height };
+    return { left, top, right, bottom, cx: (left + right) / 2, cy: (top + bottom) / 2, w: right - left, h: bottom - top };
+  }
+
   /** What a click at (sx, sy) would hit, by the study's own rules (pick / pickLine). */
   function pickAt(sx, sy) {
     const h = pick(sx, sy);
@@ -229,17 +288,18 @@
     if (!target) throw new Error('unknown level ' + level);
     const r = canvasRect();
     const margin = 60;
-    // 1. bring it on screen with a real drag (the player pans like this)
-    let cur = byId(id).screen;
-    if (cur.x < margin || cur.y < margin || cur.x > r.width - margin || cur.y > r.height - margin) {
-      await drag(cur, { x: r.width / 2, y: r.height / 2 });
-    }
+    const free = freeRect();
+    const mid = { x: free.cx, y: free.cy };
+    const off = (p) => p.x < free.left + margin || p.y < free.top + margin || p.x > free.right - margin || p.y > free.bottom - margin;
+    // 1. bring it into the free part of the map with a real drag (the player pans like this)
+    let cur = locate(id);
+    if (off(cur)) await drag(cur, mid);
     // 2. wheel steps until the camera factor is reached. The cursor glides to
     // the thing once, then sits on it: before every notch it jumps to where the
     // thing is NOW (orbits move while the zoom changes), as a hand would keep it there.
     // Whole pixels: a WheelEvent carries clientX/clientY as integers, as a mouse does.
     const at = () => {
-      const s = byId(id).screen;
+      const s = locate(id);
       return { x: Math.round(r.left + s.x), y: Math.round(r.top + s.y) };
     };
     if (showCursor) await moveCursor(at().x, at().y);
@@ -261,10 +321,10 @@
       cv.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, clientX: p.x, clientY: p.y, bubbles: true, cancelable: true }));
       await frame();
       if (showCursor) await moveCursor(at().x, at().y, 0);
-      // Orbits move while the zoom changes: a hand pans the thing back into the middle.
-      const now = byId(id).screen;
-      if (Math.abs(now.x - r.width / 2) > r.width * 0.3 || Math.abs(now.y - r.height / 2) > r.height * 0.3)
-        await drag(now, { x: r.width / 2, y: r.height / 2 });
+      // Orbits move while the zoom changes: when the thing leaves the free part
+      // of the map, a hand pans it back into the middle.
+      const now = locate(id);
+      if (off(now)) await drag(now, mid);
     }
     if (captured) {
       const f = byId(id);
@@ -272,14 +332,14 @@
     }
     // final centring, a few rounds: panning is exact, the orbit moves only with the zoom
     for (let i = 0; i < 3; i++) {
-      const now = byId(id).screen;
-      if (Math.hypot(now.x - r.width / 2, now.y - r.height / 2) < 1) break;
-      await drag(now, { x: r.width / 2, y: r.height / 2 });
+      const now = locate(id);
+      if (Math.hypot(now.x - mid.x, now.y - mid.y) < 1) break;
+      await drag(now, mid);
     }
     await frame();
     await frame();
     const f = byId(id);
-    return { id, level: level || 'mid', k: num(cam.k), screen: f.screen, pick: pickAt(f.screen.x, f.screen.y) };
+    return { id, level: level || 'mid', k: num(cam.k), screen: f.screen, centre: { x: num(mid.x), y: num(mid.y) }, pick: pickAt(f.screen.x, f.screen.y) };
   }
 
   /**
@@ -300,10 +360,18 @@
         button: 0,
         buttons: type === 'pointerup' ? 0 : 1,
       });
-    const side = { x: a.x, y: a.y + (a.y > r.height / 2 ? -30 : 30) };
+    // A way of more than 5 px needs no step aside; a shorter one goes 8 px aside first.
+    const far = Math.hypot(b.x - a.x, b.y - a.y) > 8;
+    const side = far ? a : { x: a.x, y: a.y + (a.y > r.height / 2 ? -8 : 8) };
     const path = [];
-    for (let i = 1; i <= 4; i++) path.push({ x: a.x + ((side.x - a.x) * i) / 4, y: a.y + ((side.y - a.y) * i) / 4 });
-    for (let i = 1; i <= 12; i++) path.push({ x: side.x + ((b.x - side.x) * i) / 12, y: side.y + ((b.y - side.y) * i) / 12 });
+    if (!far) for (let i = 1; i <= 2; i++) path.push({ x: a.x + ((side.x - a.x) * i) / 2, y: a.y + ((side.y - a.y) * i) / 2 });
+    // an eased glide: slow start, slow end; longer ways take more frames
+    const n = Math.round(Math.min(36, Math.max(10, Math.hypot(b.x - side.x, b.y - side.y) / 14)));
+    for (let i = 1; i <= n; i++) {
+      const u = i / n;
+      const e = u * u * (3 - 2 * u);
+      path.push({ x: side.x + (b.x - side.x) * e, y: side.y + (b.y - side.y) * e });
+    }
     cv.dispatchEvent(mk('pointerdown', a));
     for (const p of path) {
       if (showCursor) await moveCursor(Math.round(r.left + p.x), Math.round(r.top + p.y), 0);
@@ -501,8 +569,21 @@
     const f = flightList().find((x) => 'fleet:' + x.id === id);
     if (!f) throw new Error('unknown fleet ' + id);
     if (f.ghost) throw new Error(id + ' is planned, not flying');
-    if (progress === null || progress === undefined) delete f.frac;
-    else f.frac = Math.min(1, Math.max(0, +progress));
+    // While held the fleet must not arrive (the study removes arrived fleets):
+    // its flight time is stretched and put back on release.
+    if (progress === null || progress === undefined) {
+      delete f.frac;
+      if (f.heldDur !== undefined) {
+        f.dur = f.heldDur;
+        delete f.heldDur;
+      }
+    } else {
+      f.frac = Math.min(1, Math.max(0, +progress));
+      if (f.dur !== undefined && f.heldDur === undefined) {
+        f.heldDur = f.dur;
+        f.dur = 1e9;
+      }
+    }
     await frame();
     await frame();
     return { id, progress: num(fracOf(f)), screen: byId(id).screen };

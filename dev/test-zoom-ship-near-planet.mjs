@@ -21,7 +21,10 @@ const flying = fleets.find((f) => f.id === 'fleet:f1') || fleets.find((f) => !f.
 const planned = fleets.find((f) => f.planned);
 check(!!flying, 'there is a flying fleet (' + (flying && flying.id) + ')');
 
-// 3. first, while nothing is held: the wheel on the home world stays there
+// The fleet would arrive while the test runs: it is held half way first.
+await s.exec('holdFleet', { id: flying.id, progress: 0.5 });
+
+// 3. the wheel on the home world stays there
 for (const level of ['mid', 'max']) {
   const z = await s.exec('zoomTo', { id: 'planet:1:27:4', level });
   check(!z.captured, `wheel on planet:1:27:4 to ${level} is not taken by a close-up (${JSON.stringify(z.captured || null)})`);
