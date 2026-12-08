@@ -586,7 +586,8 @@
     }
     await frame();
     await frame();
-    return { id, progress: num(fracOf(f)), screen: byId(id).screen };
+    const e = byId(id); // a released fleet may arrive at once and be gone
+    return { id, progress: num(fracOf(f)), screen: e ? e.screen : null, arrived: !e };
   }
 
   /* ---------- a caption, so that a watcher reads what happens ---------- */
