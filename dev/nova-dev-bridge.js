@@ -175,9 +175,9 @@
   }
   async function moveCursor(x, y, ms) {
     const c = cursorEl();
-    c.style.transition = 'transform ' + (ms === undefined ? 350 : ms) + 'ms ease-out';
+    c.style.transition = ms === 0 ? 'none' : 'transform ' + (ms === undefined ? 350 : ms) + 'ms ease-out';
     c.style.transform = 'translate(' + x + 'px,' + y + 'px)';
-    await sleep(ms === undefined ? 380 : ms + 30);
+    if (ms !== 0) await sleep(ms === undefined ? 380 : ms + 30);
   }
   function ripple(x, y) {
     const r = document.createElement('div');
@@ -213,28 +213,47 @@
     if (cur.x < margin || cur.y < margin || cur.x > r.width - margin || cur.y > r.height - margin) {
       await drag(cur, { x: r.width / 2, y: r.height / 2 });
     }
-    // 2. wheel steps until the camera factor is reached
-    let guard = 0;
-    while (Math.abs(Math.log(cam.k / target)) > 0.01 && guard++ < 400) {
+    // 2. wheel steps until the camera factor is reached. The cursor glides to
+    // the thing once, then sits on it: before every notch it jumps to where the
+    // thing is NOW (orbits move while the zoom changes), as a hand would keep it there.
+    // Whole pixels: a WheelEvent carries clientX/clientY as integers, as a mouse does.
+    const at = () => {
       const s = byId(id).screen;
-      const dy = Math.max(-120, Math.min(120, -Math.log(target / cam.k) / 0.0016)); // wheel up (negative) zooms in
-      const cx = r.left + s.x;
-      const cy = r.top + s.y;
-      if (showCursor) await moveCursor(cx, cy, 120);
-      cv.dispatchEvent(
-        new WheelEvent("wheel", { deltaY: dy, clientX: cx, clientY: cy, bubbles: true, cancelable: true }),
-      );
+      return { x: Math.round(r.left + s.x), y: Math.round(r.top + s.y) };
+    };
+    if (showCursor) await moveCursor(at().x, at().y);
+    let guard = 0;
+    const naOn = () => typeof NA !== 'undefined' && NA.on;
+    let captured = null;
+    while (Math.abs(Math.log(cam.k / target)) > 0.01 && guard++ < 600) {
+      // The study switches to its close-up ("Nahansicht") when the wheel zooms
+      // far onto something it picks near the cursor (naPick). A player lands
+      // there too; the bridge stops and reports what took the zoom.
+      if (naOn()) {
+        captured = { view: 'Nahansicht', of: NA.sel ? { t: NA.sel.t, id: NA.sel.id || (NA.sel.f && NA.sel.f.id) || null } : null };
+        break;
+      }
+      const p = at();
+      // wheel up (negative deltaY) zooms in; at most 60 per notch, a calm wheel
+      const dy = Math.max(-60, Math.min(60, -Math.log(target / cam.k) / 0.0016));
+      if (showCursor) await moveCursor(p.x, p.y, 0);
+      cv.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, clientX: p.x, clientY: p.y, bubbles: true, cancelable: true }));
       await frame();
+      if (showCursor) await moveCursor(at().x, at().y, 0);
       // Orbits move while the zoom changes: a hand pans the thing back into the middle.
       const now = byId(id).screen;
       if (Math.abs(now.x - r.width / 2) > r.width * 0.3 || Math.abs(now.y - r.height / 2) > r.height * 0.3)
-        await drag({ x: r.width / 2, y: r.height / 2 }, { x: r.width - now.x, y: r.height - now.y });
+        await drag(now, { x: r.width / 2, y: r.height / 2 });
+    }
+    if (captured) {
+      const f = byId(id);
+      return { id, level: level || 'mid', k: num(cam.k), captured, screen: f.screen };
     }
     // final centring, a few rounds: panning is exact, the orbit moves only with the zoom
     for (let i = 0; i < 3; i++) {
       const now = byId(id).screen;
-      if (Math.hypot(now.x - r.width / 2, now.y - r.height / 2) < 6) break;
-      await drag({ x: r.width / 2, y: r.height / 2 }, { x: r.width - now.x, y: r.height - now.y });
+      if (Math.hypot(now.x - r.width / 2, now.y - r.height / 2) < 1) break;
+      await drag(now, { x: r.width / 2, y: r.height / 2 });
     }
     await frame();
     await frame();
@@ -242,24 +261,31 @@
     return { id, level: level || 'mid', k: num(cam.k), screen: f.screen, pick: pickAt(f.screen.x, f.screen.y) };
   }
 
-  /** A real pointer drag on the canvas from screen point a to b (pan). */
+  /**
+   * A real pointer drag on the canvas that moves the map by b - a (pan).
+   * The study counts a press that moves 5 px or less as a CLICK (it would
+   * select whatever is there), so the hand first moves 30 px aside and then
+   * to b: the map follows the whole path, and only b - a remains.
+   */
   async function drag(a, b) {
     const r = canvasRect();
     const mk = (type, p) =>
       new PointerEvent(type, {
         pointerId: 1,
-        clientX: r.left + p.x,
-        clientY: r.top + p.y,
+        clientX: Math.round(r.left + p.x),
+        clientY: Math.round(r.top + p.y),
         bubbles: true,
         cancelable: true,
         button: 0,
         buttons: type === 'pointerup' ? 0 : 1,
       });
+    const side = { x: a.x, y: a.y + (a.y > r.height / 2 ? -30 : 30) };
+    const path = [];
+    for (let i = 1; i <= 4; i++) path.push({ x: a.x + ((side.x - a.x) * i) / 4, y: a.y + ((side.y - a.y) * i) / 4 });
+    for (let i = 1; i <= 12; i++) path.push({ x: side.x + ((b.x - side.x) * i) / 12, y: side.y + ((b.y - side.y) * i) / 12 });
     cv.dispatchEvent(mk('pointerdown', a));
-    const n = 12;
-    for (let i = 1; i <= n; i++) {
-      const p = { x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n };
-      if (showCursor) await moveCursor(r.left + p.x, r.top + p.y, 40);
+    for (const p of path) {
+      if (showCursor) await moveCursor(Math.round(r.left + p.x), Math.round(r.top + p.y), 0);
       cv.dispatchEvent(mk('pointermove', p));
       await frame();
     }
@@ -379,6 +405,7 @@
       flying: !!fly,
       selection: S.sel ? { t: S.sel.t, id: S.sel.f ? 'fleet:' + S.sel.f.id : S.sel.pl ? 'planet:' + S.sel.pl.id : undefined } : null,
       windows: S.wins.map((w) => ({ id: w.id, type: w.type })),
+      closeUp: typeof NA !== 'undefined' && NA.on ? { t: NA.sel && NA.sel.t, id: NA.sel && (NA.sel.id || (NA.sel.f && NA.sel.f.id)) } : null,
     };
   }
 
