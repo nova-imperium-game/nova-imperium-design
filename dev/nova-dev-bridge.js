@@ -48,6 +48,7 @@
     planet: { close: 60, mid: 380, max: 1200 },
     fleet: { close: 20, mid: 60, max: 200 },
     site: { close: 3, mid: 14, max: 60 },
+    mothership: { close: 3, mid: 9, max: 60 },
   };
   const levelsOf = (kind) => {
     const L = LEVELS[kind] || LEVELS.system;
@@ -118,7 +119,7 @@
         kind: 'fleet',
         name: f.label || f.id,
         description:
-          (f.kind === 'enemy' ? 'Feindliche Flotte' : 'Flotte') +
+          (f.ghost ? 'Geplante Flotte (noch nicht gestartet, nicht anklickbar)' : f.kind === 'enemy' ? 'Feindliche Flotte' : 'Flotte') +
           ', Auftrag ' +
           (f.mission || '-') +
           ', von ' +
@@ -127,7 +128,9 @@
           tname(f.to),
         world: w,
         screen: s,
-        moving: true,
+        moving: !f.ghost,
+        planned: !!f.ghost,
+        progress: num(fracOf(f)),
       });
     });
     (typeof SITES !== 'undefined' ? SITES : []).forEach((s) =>
@@ -139,6 +142,24 @@
         world: { x: s.x, y: s.y },
       }),
     );
+    // Motherships: where the map draws them now (its hit list), else at their place.
+    (typeof MSH !== 'undefined' ? MSH : []).forEach((m) => {
+      const h = hits.find((x) => x.t === 'msh' && x.mid === m.id);
+      const sid = typeof MPL !== 'undefined' && MPL[m.at] ? MPL[m.at][2] : null;
+      const site = sid && typeof SITE !== 'undefined' ? SITE[sid] : null;
+      const home = m.at === 'home' && typeof WO !== 'undefined' && WO.aur ? plW(WO.aur.pl) : null;
+      const base = site || home;
+      if (!h && !base) return;
+      add({
+        id: 'mothership:' + m.id,
+        kind: 'mothership',
+        name: m.n,
+        description: 'Mutterschiff, liegt ' + (site ? 'bei ' + site.n : 'im Orbit der Heimatwelt') + ', trägt: ' + m.carry,
+        world: h ? toWorld(h.x, h.y) : { x: base.x, y: base.y },
+        screen: h ? { x: h.x, y: h.y } : undefined,
+        drawn: !!h,
+      });
+    });
     const { kind, q } = filter || {};
     return out.filter(
       (e) =>
@@ -294,11 +315,13 @@
   }
 
   /* ---------- the interface: ids and descriptions ---------- */
-  const SEL = 'button,a[href],input,select,textarea,[data-n],[role=button],[role=tab],[data-testid]';
+  const SEL = 'button,a[href],input,select,textarea,[data-n],[role=button],[role=tab],[data-testid],[data-sc]';
   const slug = (s) =>
     String(s || '')
       .toLowerCase()
+      .replace(/ß/g, 'ss')
       .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')
       .slice(0, 40);
@@ -306,10 +329,22 @@
     const b = el.getBoundingClientRect();
     if (b.width < 2 || b.height < 2) return false;
     const st = getComputedStyle(el);
-    return st.visibility !== 'hidden' && st.display !== 'none' && st.pointerEvents !== 'none';
+    if (st.visibility === 'hidden' || st.display === 'none') return false;
+    // surface fields take their clicks through the surface, not through the button itself
+    return st.pointerEvents !== 'none' || el.dataset.sc !== undefined;
   }
+  /** Text of an element with a space between its parts ("Bauansicht Hineinzoomen ..."). */
+  const textOf = (el) => {
+    const parts = [];
+    const walk = (n) => {
+      if (n.nodeType === 3) parts.push(n.nodeValue);
+      else if (n.nodeType === 1 && n.tagName !== 'svg' && n.tagName !== 'SVG') n.childNodes.forEach(walk);
+    };
+    walk(el);
+    return parts.join(' ');
+  };
   const labelOf = (el) =>
-    (el.getAttribute('aria-label') || el.getAttribute('title') || el.textContent || el.getAttribute('placeholder') || '')
+    (el.getAttribute('aria-label') || el.getAttribute('title') || textOf(el) || el.getAttribute('placeholder') || '')
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 80);
@@ -323,6 +358,8 @@
       const role = el.getAttribute('role') || el.tagName.toLowerCase();
       let base =
         el.getAttribute('data-testid') ||
+        (el.dataset.sc !== undefined ? 'field:' + el.dataset.sc : '') ||
+        (el.dataset.selact ? 'selact:' + el.dataset.selact : '') ||
         (el.dataset.n ? el.dataset.n + (el.dataset.a ? ':' + el.dataset.a : '') : '') ||
         (el.id ? '#' + el.id : '') ||
         role + ':' + slug(label);
@@ -346,9 +383,51 @@
   }
   const uiPlain = () => ui().map(({ el, ...rest }) => rest);
 
-  async function click(id) {
-    const hit = ui().find((u) => u.id === id);
-    if (!hit) throw new Error('unknown ui id ' + id);
+  /**
+   * Finds one element: by exact `id`, or by the patterns `idLike`, `label`,
+   * `description` (regular expressions, case ignored). Of several matches the
+   * one nearest the middle of the window wins, and one that is not covered wins
+   * over a covered one.
+   */
+  function findUi(a) {
+    const all = ui();
+    if (typeof a === 'string') a = { id: a };
+    if (Array.isArray(a.any)) {
+      let last = null;
+      for (const alt of a.any) {
+        try {
+          return findUi(alt);
+        } catch (err) {
+          last = err;
+        }
+      }
+      throw last || new Error('nothing matches');
+    }
+    if (a.id) {
+      const hit = all.find((u) => u.id === a.id);
+      if (!hit) throw new Error('unknown ui id ' + a.id);
+      return hit;
+    }
+    const rx = (v) => (v ? new RegExp(v, 'i') : null);
+    const [ri, rl, rd] = [rx(a.idLike), rx(a.label), rx(a.description)];
+    if (!ri && !rl && !rd) throw new Error('give id, idLike, label or description');
+    const c = { x: innerWidth / 2, y: innerHeight / 2 };
+    const free = (u) => {
+      const t = document.elementFromPoint(u.screen.x, u.screen.y);
+      return t && (t === u.el || u.el.contains(t) || (u.el.dataset.sc !== undefined && (t.id === 'map' || !!t.closest('#surf')))) ? 0 : 1;
+    };
+    const list = all
+      .filter((u) => u.enabled && (!ri || ri.test(u.id)) && (!rl || rl.test(u.label)) && (!rd || rd.test(u.description)))
+      .map((u) => ({ u, covered: free(u), d: Math.hypot(u.screen.x - c.x, u.screen.y - c.y) }))
+      .sort((p, q) => p.covered - q.covered || p.d - q.d);
+    if (!list.length) throw new Error('nothing matches ' + JSON.stringify(a));
+    if (list[0].covered) throw new Error('every match is covered by something else: ' + JSON.stringify(a));
+    return list[0].u;
+  }
+
+  async function click(a) {
+    const hit = findUi(a);
+    const id = hit.id;
     const { x, y } = hit.screen;
     if (showCursor) {
       await moveCursor(x, y);
@@ -398,12 +477,98 @@
     return { id, at: e.screen, selection: state().selection };
   }
 
+  /** Click the map at a point of the canvas (x, y from its top left corner). */
+  async function clickAt(x, y) {
+    const r = canvasRect();
+    const cx = Math.round(r.left + x);
+    const cy = Math.round(r.top + y);
+    if (showCursor) {
+      await moveCursor(cx, cy);
+      ripple(cx, cy);
+    }
+    const mk = (type) =>
+      new PointerEvent(type, { pointerId: 1, clientX: cx, clientY: cy, bubbles: true, cancelable: true, button: 0 });
+    cv.dispatchEvent(mk('pointerdown'));
+    cv.dispatchEvent(mk('pointerup'));
+    await frame();
+    return { at: { x, y }, selection: state().selection };
+  }
+  /**
+   * Test help: holds a flying fleet at a share of its way (0 = start, 1 = target),
+   * so that a test can put a ship in front of a world. `progress: null` lets it fly again.
+   */
+  async function holdFleet(id, progress) {
+    const f = flightList().find((x) => 'fleet:' + x.id === id);
+    if (!f) throw new Error('unknown fleet ' + id);
+    if (f.ghost) throw new Error(id + ' is planned, not flying');
+    if (progress === null || progress === undefined) delete f.frac;
+    else f.frac = Math.min(1, Math.max(0, +progress));
+    await frame();
+    await frame();
+    return { id, progress: num(fracOf(f)), screen: byId(id).screen };
+  }
+
+  /* ---------- a caption, so that a watcher reads what happens ---------- */
+  let cap = null;
+  function say(text) {
+    if (!cap) {
+      cap = document.createElement('div');
+      cap.id = 'nova-dev-say';
+      cap.setAttribute('aria-live', 'polite');
+      cap.style.cssText =
+        'position:fixed;left:50%;bottom:62px;transform:translateX(-50%);max-width:min(720px,80vw);padding:8px 16px;' +
+        'background:rgba(20,12,8,.92);border:1px solid #ff4a3a;color:#f3e9d2;font:500 15px/1.35 "EB Garamond",Georgia,serif;' +
+        'border-radius:4px;pointer-events:none;z-index:2147483645;text-align:center;transition:opacity .3s';
+      document.body.appendChild(cap);
+    }
+    cap.textContent = text ? 'KI-Steuerung: ' + text : '';
+    cap.style.opacity = text ? '1' : '0';
+    return { say: text || '' };
+  }
+
+  /** Zooms onto a thing until the study opens its close-up ("Nahansicht"). */
+  async function closeUp(id) {
+    const e = byId(id);
+    if (!e) throw new Error('unknown entity ' + id);
+    if (typeof NA === 'undefined') throw new Error('the study has no close-up');
+    if (NA.on) naClose();
+    let r = null;
+    for (const k of [e.zoom.mid, e.zoom.max, e.zoom.max * 3, e.zoom.max * 9]) {
+      r = await zoomTo(id, k);
+      if (r.captured) break;
+    }
+    await sleep(400);
+    return { id, closeUp: state().closeUp, k: num(cam.k) };
+  }
+  async function leaveCloseUp() {
+    if (typeof NA !== 'undefined' && NA.on) naClose();
+    await frame();
+    return { closeUp: state().closeUp };
+  }
+  async function key(k) {
+    for (const type of ['keydown', 'keyup'])
+      (document.activeElement || document.body).dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true, cancelable: true }));
+    await frame();
+    return { key: k };
+  }
+
   function state() {
     return {
       camera: { x: num(cam.x), y: num(cam.y), k: num(cam.k) },
       viewport: { w: W, h: H },
       flying: !!fly,
-      selection: S.sel ? { t: S.sel.t, id: S.sel.f ? 'fleet:' + S.sel.f.id : S.sel.pl ? 'planet:' + S.sel.pl.id : undefined } : null,
+      selection: S.sel
+        ? {
+            t: S.sel.t,
+            id: S.sel.f
+              ? 'fleet:' + S.sel.f.id
+              : S.sel.pl
+                ? 'planet:' + S.sel.pl.id
+                : S.sel.t === 'msh' && (S.sel.mid || S.sel.id)
+                  ? 'mothership:' + (S.sel.mid || S.sel.id)
+                  : undefined,
+          }
+        : null,
       windows: S.wins.map((w) => ({ id: w.id, type: w.type })),
       closeUp: typeof NA !== 'undefined' && NA.on ? { t: NA.sel && NA.sel.t, id: NA.sel && (NA.sel.id || (NA.sel.f && NA.sel.f.id)) } : null,
     };
@@ -426,7 +591,11 @@
       level: cam.k < 0.5 ? 'Universum/Galaxie' : cam.k < 8 ? 'Galaxie/Systeme' : cam.k < 150 ? 'System/Welten' : 'Nahaufnahme',
       onScreen: Object.fromEntries(Object.entries(kinds).map(([k, v]) => [k, v.slice(0, 12).map(brief)])),
       counts: Object.fromEntries(Object.entries(kinds).map(([k, v]) => [k, v.length])),
-      buttons: uiPlain().map((u) => u.id + ' = ' + u.label).slice(0, 60),
+      surface: typeof SF !== 'undefined' && SF.on ? { world: SF.wid, fields: uiPlain().filter((u) => u.id.startsWith('field:')).length } : null,
+      buttons: uiPlain()
+        .filter((u) => !u.id.startsWith('field:'))
+        .map((u) => u.id + ' = ' + u.label)
+        .slice(0, 120),
     };
   }
 
@@ -436,18 +605,127 @@
     ui: () => uiPlain(),
     state: () => state(),
     zoomTo: (a) => zoomTo(a.id, a.level),
-    click: (a) => click(a.id),
+    click: (a) => click(a),
     fill: (a) => fill(a.id, a.value),
     clickEntity: (a) => clickEntity(a.id),
     pickAt: (a) => pickAt(a.x, a.y),
+    clickAt: (a) => clickAt(a.x, a.y),
+    holdFleet: (a) => holdFleet(a.id, a.progress),
+    closeUp: (a) => closeUp(a.id),
+    leaveCloseUp: () => leaveCloseUp(),
+    key: (a) => key(a.key),
+    say: (a) => say(a.text),
+    run: (a) => run(a.steps),
+    demo: (a) => {
+      const d = DEMOS[a.name || 'tour'];
+      if (!d) throw new Error('unknown demo; known: ' + Object.keys(DEMOS).join(', '));
+      // `fast` keeps the steps and cuts the reading pauses, for tests
+      return run(a.fast ? d.map((st) => ({ ...st, pause: st.pause ? Math.min(st.pause, 700) : 0 })) : d);
+    },
+    wait: async (a) => {
+      await sleep(Math.min(20000, Math.max(0, +a.ms || 0)));
+      return { waited: +a.ms || 0 };
+    },
     cursor: (a) => {
       showCursor = a.on !== false;
       return { cursor: showCursor };
     },
   };
+  /**
+   * Plays a list of steps in order: [{op, args, optional, pause}]. A step that
+   * fails stops the run unless it is `optional`. `pause` waits after the step (ms).
+   */
+  let running = false;
+  async function run(steps) {
+    if (running) throw new Error('a run is already playing');
+    running = true;
+    const demoButton = document.getElementById('nova-dev-demo');
+    if (demoButton) demoButton.style.display = 'none';
+    const log = [];
+    try {
+      for (const st of steps || []) {
+        try {
+          const r = await exec(st.op, st.args);
+          log.push({ op: st.op, ok: true, brief: JSON.stringify(r).slice(0, 160) });
+        } catch (err) {
+          log.push({ op: st.op, ok: false, error: String(err && err.message ? err.message : err) });
+          if (!st.optional) break;
+        }
+        if (st.pause) await sleep(st.pause);
+      }
+    } finally {
+      running = false;
+      if (demoButton) demoButton.style.display = '';
+    }
+    return { steps: log.length, of: (steps || []).length, failed: log.filter((l) => !l.ok).length, log };
+  }
+
+  /* A tour of about two minutes (Peter, 2026-12-08): a world, a building, an
+     upgrade, out of the system, to the Aschenkrone and its mothership. */
+  const DEMOS = {
+    tour: [
+      { op: 'cursor', args: { on: true } },
+      { op: 'leaveCloseUp' },
+      { op: 'say', args: { text: 'Ich schalte zuerst die Tipps aus, damit die Karte frei ist.' }, pause: 1500 },
+      { op: 'click', args: { label: '^Alle Tipps aus' }, optional: true, pause: 800 },
+      { op: 'say', args: { text: 'Mit dem Mausrad fahre ich auf die Heimatwelt Aurelia.' } },
+      { op: 'zoomTo', args: { id: 'planet:1:27:4', level: 'mid' }, pause: 1200 },
+      { op: 'say', args: { text: 'Ein Klick auf den Planeten wählt ihn aus.' } },
+      { op: 'clickEntity', args: { id: 'planet:1:27:4' }, pause: 3000 },
+      { op: 'say', args: { text: 'Ich öffne die Bauansicht und gehe näher an die Oberfläche.' } },
+      { op: 'click', args: { label: '^Bauansicht' }, optional: true, pause: 1200 },
+      { op: 'click', args: { idLike: '^selact:x$' }, optional: true, pause: 600 },
+      { op: 'zoomTo', args: { id: 'planet:1:27:4', level: 520 }, pause: 2500 },
+      { op: 'click', args: { label: '^Alle Tipps aus' }, optional: true, pause: 600 },
+      { op: 'say', args: { text: 'Ein freies Feld: ein Klick öffnet das Kreismenü.' } },
+      { op: 'click', args: { idLike: '^field:', description: ': Frei\\|' }, pause: 3500 },
+      { op: 'say', args: { text: 'Ich wähle die Adamantbohrung und bestätige den Bau.' } },
+      { op: 'click', args: { label: '^Adamantbohrung' }, pause: 3500 },
+      { op: 'click', args: { label: '^Bauen$' }, pause: 5000 },
+      { op: 'say', args: { text: 'Jetzt ein Ausbau: ein bestehendes Gebäude bekommt eine Stufe mehr.' } },
+      {
+        op: 'click',
+        args: { any: [{ idLike: '^field:', label: 'Adamant-Gew' }, { idLike: '^field:', label: 'Sonnenkathedrale' }, { idLike: '^field:', description: 'Stufe \\d' }] },
+        pause: 3500,
+      },
+      { op: 'click', args: { any: [{ label: '^Ausbauen' }, { label: '^In die H' }] }, pause: 1500 },
+      { op: 'click', args: { label: '^(Bauen|Ausbauen|Best)' }, optional: true, pause: 4000 },
+      { op: 'say', args: { text: 'Ich verlasse die Welt: erst das System, dann die ganze Galaxie.' } },
+      { op: 'zoomTo', args: { id: 'system:1:27', level: 'close' }, pause: 2500 },
+      { op: 'zoomTo', args: { id: 'galaxy:1', level: 'close' }, pause: 2500 },
+      { op: 'say', args: { text: 'Draußen im tiefen Raum liegt die Aschenkrone, ein Supernova-Überrest.' } },
+      { op: 'zoomTo', args: { id: 'site:sn', level: 'close' }, pause: 3000 },
+      { op: 'say', args: { text: 'Dort liegt das Mutterschiff „Geduld“. Ein Klick wählt es aus.' } },
+      { op: 'clickEntity', args: { id: 'mothership:m1' }, pause: 4500 },
+      { op: 'click', args: { idLike: '^selact:x$' }, optional: true, pause: 800 },
+      { op: 'say', args: { text: 'Wer weiter hineinzoomt, landet in der Nahansicht des Schiffs.' } },
+      { op: 'closeUp', args: { id: 'mothership:m1' }, pause: 1500 },
+      { op: 'click', args: { idLike: '^selact:x$' }, optional: true, pause: 22000 },
+      { op: 'say', args: { text: 'Das war die Runde. Jeder Schritt war ein echter Klick oder ein echtes Mausrad.' }, pause: 5000 },
+      { op: 'say', args: { text: '' } },
+    ],
+  };
+
   async function exec(op, args) {
     if (!OPS[op]) throw new Error('unknown op ' + op + '; known: ' + Object.keys(OPS).join(', '));
     return OPS[op](args || {});
+  }
+
+  /* A button that plays the tour, so that it does not depend on anyone sending a command. */
+  {
+    const b = document.createElement('button');
+    b.id = 'nova-dev-demo';
+    b.type = 'button';
+    b.textContent = '▶ KI-Vorführung';
+    b.title = 'Spielt die Vorführung der KI-Steuerung ab (etwa zwei Minuten)';
+    b.style.cssText =
+      'position:fixed;right:14px;bottom:62px;z-index:2147483644;padding:8px 14px;background:#2a1108;color:#f3e9d2;' +
+      'border:1px solid #ff4a3a;border-radius:4px;font:500 13px Cinzel,Georgia,serif;letter-spacing:.06em;cursor:pointer';
+    b.onclick = async () => {
+      if (running) return;
+      await run(DEMOS.tour);
+    };
+    document.body.appendChild(b);
   }
 
   window.NovaDev = { marker: NOVA_DEV_BRIDGE, entities, ui: uiPlain, state, exec, pickAt, ops: Object.keys(OPS) };
