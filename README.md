@@ -2,6 +2,10 @@
 
 Dieses Repo ist der Ort für **Anforderungen und Designstudien** zu [Nova Imperium](https://github.com/nova-imperium-game/nova-imperium). Es enthält bewusst keinen Spielcode und keine CI-Workflows, damit Designarbeit die Runner des Hauptrepos nicht blockiert.
 
+## V3 liegt in nova-polis
+
+Alles zu V3 (Konzept, Oberflächenstudie, ihre Anforderungs-Issues) liegt seit dem 9. Dezember 2026 in [nova-polis](https://github.com/nova-imperium-game/nova-polis). Die Studie war hier auf dem Branch `claude/project-thread-tvd4dw` (Commit `e0b233a`); sie wurde nach nova-polis importiert, die Issues #1 und #3 bis #28 wurden dorthin übertragen; der Branch wird nicht mehr gebraucht.
+
 ## So arbeiten wir
 
 1. **Anforderungen sind Issues.** Jede Anforderung bekommt ein Issue mit dem Label `anforderung`.
