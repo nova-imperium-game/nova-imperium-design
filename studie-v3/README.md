@@ -1,7 +1,7 @@
 # V3-Studie: Quellen, Messung und Tests
 
 Stand 9. Dezember 2026. Live-Fassung der Studie: https://claude.ai/artifact/3q3KWeJVNDjhxizqa9SbVT
-(Artifact `16e76852-a52c-4e4f-b82c-a2c5a01836c2`, zuletzt veröffentlichte Version `1796829861-648f`).
+(Artifact `16e76852-a52c-4e4f-b82c-a2c5a01836c2`, zuletzt veröffentlichte Version `1796833187-c6ab`).
 Die alte klickbare Studie (Artifact `30427833-…`) wird nicht mehr neu veröffentlicht.
 
 Die Entscheidungen und offenen Punkte stehen im OKF des Hauptrepos:
