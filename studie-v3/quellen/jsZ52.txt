@@ -1,0 +1,6 @@
+/* ====== jsZ52: Heimatwelt-Bonus auf die Stimmung. Die Heimatwelt wird vom Herrscher besonders wahrgenommen (Wunsch Peter, 9.12.). Wert ist ein Beispielwert [V] ====== */
+const PHOME={id:'aur',v:8};
+function poHome(id){return id===PHOME.id?PHOME.v:0}
+function poHomeTxt(id){return poHome(id)?`<div class="note" data-pohome="1" style="color:#9ccb76">Heimatwelt: +${PHOME.v} Stimmung, weil du hier residierst und die Welt deine Aufmerksamkeit spürt. [V]</div>`:''}
+{const id=PHOME.id,P=PW[id];Object.defineProperty(PO.w[id],'m',{get(){return clamp(Math.round(P.b+poHome(id)+P.mem.reduce((a,m)=>a+poWV(P,m),0)),0,100)},set(v){P.b+=v-this.m},configurable:true})}
+window.__sys.poHome=poHome;window.__sys.PHOME=PHOME;
